@@ -144,6 +144,8 @@ class InGamePacketHandler extends PacketHandler{
 	//prevent rejected edits while still mitigating book-bomb attacks
 	private const PAGE_LENGTH_SOFT_LIMIT_CHARS = 512;
 
+	private const SKIN_CHANGE_COOLDOWN_TICKS = 100;
+
 	protected float $lastRightClickTime = 0.0;
 	protected ?UseItemTransactionData $lastRightClickData = null;
 
@@ -157,6 +159,10 @@ class InGamePacketHandler extends PacketHandler{
 	public bool $forceMoveSync = false;
 
 	protected ?string $lastRequestedFullSkinId = null;
+
+	private int $lastSkinChangeTick = -1000;
+
+	private ?PlayerSkinPacket $pendingSkinPacket = null;
 
 	public function __construct(
 		private Player $player,
@@ -183,6 +189,10 @@ class InGamePacketHandler extends PacketHandler{
 	}
 
 	public function handlePlayerAuthInput(PlayerAuthInputPacket $packet) : bool{
+		if($this->pendingSkinPacket !== null && $this->player->getServer()->getTick() - $this->lastSkinChangeTick >= self::SKIN_CHANGE_COOLDOWN_TICKS){
+			$this->processSkinChange($this->pendingSkinPacket);
+		}
+
 		$rawPos = $packet->getPosition();
 		$rawYaw = $packet->getYaw();
 		$rawPitch = $packet->getPitch();
@@ -343,9 +353,15 @@ class InGamePacketHandler extends PacketHandler{
 		//rejects the transaction. The most common example of this is equipping armor by right-click, which doesn't send
 		//a legacy prediction action for the destination armor slot.
 		if($packet->requestChangedSlots !== null){
+			//a slot may be named in every list, and each mention converts the item again - sync it once per packet
+			$syncedSlots = [];
 			foreach($packet->requestChangedSlots as $containerInfo){
 				foreach($containerInfo->getChangedSlotIndexes() as $netSlot){
 					[$windowId, $slot] = ItemStackContainerIdTranslator::translate($containerInfo->getContainerId(), $this->inventoryManager->getCurrentWindowId(), $netSlot);
+					if(isset($syncedSlots[$windowId][$slot])){
+						continue;
+					}
+					$syncedSlots[$windowId][$slot] = true;
 					$inventoryAndSlot = $this->inventoryManager->locateWindowAndSlot($windowId, $slot);
 					if($inventoryAndSlot !== null){ //trigger the normal slot sync logic
 						$this->inventoryManager->onSlotChange($inventoryAndSlot[0], $inventoryAndSlot[1]);
@@ -840,9 +856,25 @@ class InGamePacketHandler extends PacketHandler{
 		if($packet->skin->getFullSkinId() === $this->lastRequestedFullSkinId){
 			//TODO: HACK! In 1.19.60, the client sends its skin back to us if we sent it a skin different from the one
 			//it's using. We need to prevent this from causing a feedback loop.
+			$this->pendingSkinPacket = null;
 			$this->session->getLogger()->debug("Refused duplicate skin change request");
 			return true;
 		}
+		if($this->player->getServer()->getTick() - $this->lastSkinChangeTick < self::SKIN_CHANGE_COOLDOWN_TICKS){
+			//a skin is relayed to every player online, so changes are rate limited
+			$this->pendingSkinPacket = $packet;
+			$this->session->getLogger()->debug("Deferred skin change request, the last one was less than " . self::SKIN_CHANGE_COOLDOWN_TICKS . " ticks ago");
+			return true;
+		}
+		return $this->processSkinChange($packet);
+	}
+
+	/**
+	 * @throws PacketHandlingException
+	 */
+	private function processSkinChange(PlayerSkinPacket $packet) : bool{
+		$this->pendingSkinPacket = null;
+		$this->lastSkinChangeTick = $this->player->getServer()->getTick();
 		$this->lastRequestedFullSkinId = $packet->skin->getFullSkinId();
 
 		$this->session->getLogger()->debug("Processing skin change request");
@@ -945,7 +977,6 @@ class InGamePacketHandler extends PacketHandler{
 			BookEditPacket::TYPE_DELETE_PAGE => PlayerEditBookEvent::ACTION_DELETE_PAGE,
 			BookEditPacket::TYPE_SWAP_PAGES => PlayerEditBookEvent::ACTION_SWAP_PAGES,
 			BookEditPacket::TYPE_SIGN_BOOK => PlayerEditBookEvent::ACTION_SIGN_BOOK,
-			default => throw new AssumptionFailedError("We already filtered unknown types in the switch above")
 		};
 
 		/*

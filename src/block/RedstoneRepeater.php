@@ -53,10 +53,13 @@ class RedstoneRepeater extends Flowable implements PoweredByRedstone, Horizontal
 
 	protected int $delay = self::MIN_DELAY;
 
+	protected bool $locked = false;
+
 	protected function describeBlockOnlyState(RuntimeDataDescriber $w) : void{
 		$w->horizontalFacing($this->facing);
 		$w->boundedIntAuto(self::MIN_DELAY, self::MAX_DELAY, $this->delay);
 		$w->bool($this->powered);
+		$w->bool($this->locked);
 	}
 
 	public function getDelay() : int{ return $this->delay; }
@@ -67,6 +70,13 @@ class RedstoneRepeater extends Flowable implements PoweredByRedstone, Horizontal
 			throw new \InvalidArgumentException("Delay must be in range " . self::MIN_DELAY . " ... " . self::MAX_DELAY);
 		}
 		$this->delay = $delay;
+		return $this;
+	}
+
+	public function isLocked() : bool{ return $this->locked; }
+
+	public function setLocked(bool $locked) : self{
+		$this->locked = $locked;
 		return $this;
 	}
 
@@ -101,7 +111,7 @@ class RedstoneRepeater extends Flowable implements PoweredByRedstone, Horizontal
 	}
 
 	/** A repeater is locked while a powered repeater or comparator points into its side. */
-	private function isLocked(RedstoneEngine $engine) : bool{
+	private function isLockedBySide(RedstoneEngine $engine) : bool{
 		foreach([Facing::rotateY($this->facing, true), Facing::rotateY($this->facing, false)] as $side){
 			$block = $this->getSide($side);
 			if(($block instanceof RedstoneRepeater || $block instanceof RedstoneComparator) && $engine->getOutput($block, Facing::opposite($side), false) > 0){
@@ -111,14 +121,26 @@ class RedstoneRepeater extends Flowable implements PoweredByRedstone, Horizontal
 		return false;
 	}
 
+	/**
+	 * Keeps the persisted block state in sync with the engine's dynamic lock check, so clients and saved worlds see
+	 * the same state the engine acts on.
+	 */
+	private function syncLockedState(RedstoneEngine $engine) : bool{
+		$locked = $this->isLockedBySide($engine);
+		if($locked !== $this->locked){
+			$engine->getWorld()->setBlock($this->position, $this->setLocked($locked));
+		}
+		return $locked;
+	}
+
 	public function onRedstoneUpdate(RedstoneEngine $engine) : void{
-		if(!$this->isLocked($engine) && ($this->getRedstoneInput($engine) > 0) !== $this->powered){
+		if(!$this->syncLockedState($engine) && ($this->getRedstoneInput($engine) > 0) !== $this->powered){
 			$engine->schedule($this->position, $this->delay * RedstoneEngine::REDSTONE_TICK);
 		}
 	}
 
 	public function onRedstoneScheduledUpdate(RedstoneEngine $engine) : void{
-		if($this->isLocked($engine)){
+		if($this->syncLockedState($engine)){
 			return;
 		}
 		$input = $this->getRedstoneInput($engine) > 0;

@@ -35,10 +35,10 @@ use pocketmine\math\Facing;
 final class PistonHeadBlockTest extends TestCase{
 
 	public function testBlockTypeIdsConstants() : void{
-		//Renumbered from Amber's 10830-10832: the 5.51 base already allocates those IDs (SULFUR family)
-		self::assertSame(10860, BlockTypeIds::PISTON);
-		self::assertSame(10861, BlockTypeIds::STICKY_PISTON);
-		self::assertSame(10862, BlockTypeIds::PISTON_HEAD);
+		//Renumbered from Amber's 10830-10832 and then past the 5.53 poplar block IDs (10858-10876)
+		self::assertSame(10879, BlockTypeIds::PISTON);
+		self::assertSame(10880, BlockTypeIds::STICKY_PISTON);
+		self::assertSame(10881, BlockTypeIds::PISTON_HEAD);
 	}
 
 	public function testPistonHeadProperties() : void{

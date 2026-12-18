@@ -46,9 +46,9 @@ use ReflectionProperty;
 final class DispenserDropperBlockTest extends TestCase{
 
 	public function testBlockTypeIds() : void{
-		//Renumbered from Amber's 10828-10829: the 5.51 base already allocates those IDs (SULFUR family)
-		self::assertSame(10858, BlockTypeIds::DISPENSER);
-		self::assertSame(10859, BlockTypeIds::DROPPER);
+		//Renumbered from Amber's 10828-10829 and then past the 5.53 poplar block IDs (10858-10876)
+		self::assertSame(10877, BlockTypeIds::DISPENSER);
+		self::assertSame(10878, BlockTypeIds::DROPPER);
 	}
 
 	public function testVanillaBlocksAccessors() : void{

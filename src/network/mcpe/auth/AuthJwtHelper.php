@@ -147,7 +147,8 @@ final class AuthJwtHelper{
 	 */
 	public static function validateSelfSignedToken(string $jwt, ?string $expectedKeyDer) : void{
 		try{
-			[$headersArray, ] = JwtUtils::parse($jwt);
+			//only the header is needed here, and the payload of the client data can be megabytes long
+			$headersArray = JwtUtils::parseHeader($jwt);
 		}catch(JwtException $e){
 			throw new VerifyLoginException("Failed to parse JWT: " . $e->getMessage(), null, 0, $e);
 		}

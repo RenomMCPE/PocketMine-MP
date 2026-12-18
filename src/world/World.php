@@ -186,6 +186,11 @@ class World implements ChunkManager{
 
 	//TODO: this could probably do with being a lot bigger
 	private const BLOCK_CACHE_SIZE_CAP = 2048;
+	/**
+	 * Unused chunks waiting out the unload delay are only kept up to this many. Someone flying or teleporting around
+	 * leaves hundreds of chunks behind every second, and holding all of them for the full delay runs into gigabytes.
+	 */
+	private const MAX_DELAYED_UNLOAD_CHUNKS = 2048;
 
 	/**
 	 * @var Player[] entity runtime ID => Player
@@ -1608,7 +1613,7 @@ class World implements ChunkManager{
 				$this->provider->saveChunk($chunkX, $chunkZ, new ChunkData(
 					$chunk->getSubChunks(),
 					$chunk->isPopulated(),
-					array_map(fn(Entity $e) => $e->saveNBT(), array_values(array_filter($this->getChunkEntities($chunkX, $chunkZ), fn(Entity $e) => $e->canSaveWithChunk()))),
+					array_map(fn(Entity $e) => $e->saveNBT(), array_values(array_filter($this->getChunkEntities($chunkX, $chunkZ), fn(Entity $e) => $e->canSaveWithChunk() && !$e->isFlaggedForDespawn()))),
 					array_map(fn(Tile $t) => $t->saveNBT(), array_values($chunk->getTiles())),
 				// Forced saves write every chunk in full: a silently-dropped LevelDB write that
 				// already cleared the dirty flags would otherwise never be retried (D63).
@@ -3401,7 +3406,7 @@ class World implements ChunkManager{
 					$this->provider->saveChunk($x, $z, new ChunkData(
 						$chunk->getSubChunks(),
 						$chunk->isPopulated(),
-						array_map(fn(Entity $e) => $e->saveNBT(), array_values(array_filter($this->getChunkEntities($x, $z), fn(Entity $e) => $e->canSaveWithChunk()))),
+						array_map(fn(Entity $e) => $e->saveNBT(), array_values(array_filter($this->getChunkEntities($x, $z), fn(Entity $e) => $e->canSaveWithChunk() && !$e->isFlaggedForDespawn()))),
 						array_map(fn(Tile $t) => $t->saveNBT(), array_values($chunk->getTiles())),
 					), $chunk->getTerrainDirtyFlags());
 				}finally{
@@ -3645,7 +3650,8 @@ class World implements ChunkManager{
 		$chunkHash = World::chunkHash($chunkX, $chunkZ);
 		$this->addChunkHashToPopulationRequestQueue($chunkHash);
 		/** @phpstan-var PromiseResolver<Chunk> $resolver */
-		$resolver = $this->chunkPopulationRequestMap[$chunkHash] = new PromiseResolver();
+		$resolver = new PromiseResolver();
+		$this->chunkPopulationRequestMap[$chunkHash] = $resolver;
 		if($associatedChunkLoader === null){
 			$temporaryLoader = new class implements ChunkLoader{};
 			$this->registerChunkLoader($temporaryLoader, $chunkX, $chunkZ);
@@ -3700,7 +3706,10 @@ class World implements ChunkManager{
 		$this->unregisterChunkLoader($temporaryChunkLoader, $chunkX, $chunkZ);
 		if($chunk !== null && $chunk->isPopulated()){
 			//chunk is already populated; return a pre-resolved promise that will directly fire callbacks assigned
-			$resolver ??= new PromiseResolver();
+			if($resolver === null){
+				/** @phpstan-var PromiseResolver<Chunk> $resolver */
+				$resolver = new PromiseResolver();
+			}
 			unset($this->chunkPopulationRequestMap[$chunkHash]);
 			$resolver->resolve($chunk);
 			return [$resolver, false];
@@ -3773,6 +3782,7 @@ class World implements ChunkManager{
 
 			$this->activeChunkPopulationTasks[$chunkHash] = true;
 			if($resolver === null){
+				/** @phpstan-var PromiseResolver<Chunk> $resolver */
 				$resolver = new PromiseResolver();
 				$this->chunkPopulationRequestMap[$chunkHash] = $resolver;
 			}
@@ -3913,13 +3923,15 @@ class World implements ChunkManager{
 		if(count($this->unloadQueue) > 0){
 			$maxUnload = 96;
 			$now = hrtime(true) / 1_000_000_000;
+			//the queue is oldest first, so going over the cap just means the oldest go early
+			$overCap = count($this->unloadQueue) - self::MAX_DELAYED_UNLOAD_CHUNKS;
 			foreach($this->unloadQueue as $index => $time){
 				World::getXZ($index, $X, $Z);
 
 				if(!$force){
 					if($maxUnload <= 0){
 						break;
-					}elseif($time > ($now - 30)){
+					}elseif($overCap <= 0 && $time > ($now - 30)){
 						break;
 					}
 				}
@@ -3928,6 +3940,7 @@ class World implements ChunkManager{
 				if($this->unloadChunk($X, $Z, true)){
 					unset($this->unloadQueue[$index]);
 					--$maxUnload;
+					--$overCap;
 				}
 			}
 		}

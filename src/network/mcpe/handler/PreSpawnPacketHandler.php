@@ -24,6 +24,7 @@ declare(strict_types=1);
 namespace pocketmine\network\mcpe\handler;
 
 use pocketmine\camera\preset\CameraPresetRegistry;
+use pocketmine\data\bedrock\DataDrivenBlockPalette;
 use pocketmine\nbt\tag\CompoundTag;
 use pocketmine\network\mcpe\cache\CraftingDataCache;
 use pocketmine\network\mcpe\cache\StaticPacketCache;
@@ -127,13 +128,13 @@ class PreSpawnPacketHandler extends PacketHandler{
 				sprintf("%s %s", VersionInfo::NAME, VersionInfo::VERSION()->getFullVersion(true)),
 				Uuid::fromString(Uuid::NIL),
 				false,
-				false,
+				$typeConverter->getBlockTranslator()->useBlockNetworkIdsHashes(),
 				false,
 				new NetworkPermissions(disableClientSounds: true),
 				true,
 				null,
 				new ServerTelemetryData("", "", "", ""),
-				$protocolId >= ProtocolInfo::PROTOCOL_1_26_50 ? StaticPacketCache::getInstance()->getBlockPaletteEntries() : [],
+				$protocolId >= ProtocolInfo::PROTOCOL_1_26_50 ? DataDrivenBlockPalette::getInstance($protocolId)->getEntries() : [],
 				0,
 				$typeConverter->getItemTypeDictionary()->getEntries(),
 			));
